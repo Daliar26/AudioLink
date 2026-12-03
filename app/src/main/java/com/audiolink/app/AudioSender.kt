@@ -112,11 +112,15 @@ class AudioSender(
             while (i + 1 < read) { val sm=(block[i].toInt() and 0xFF) or (block[i+1].toInt() shl 8); val a=if(sm<0)-sm else sm; if(a>peak)peak=a; i+=2 }
             Bus.txLevel = peak/32768f
             if (list.isEmpty()) { seq += chunksPerBlock; continue }
-            val wall = Proto.wallMicros(); val mono = (System.nanoTime()-t0)/1000L
+            // Временная метка относится к началу захваченного аудиоблока.
+            val blockDurationUs = (read.toLong() * 1_000_000L) / (rate.toLong() * channels * 2L)
+            val wall = Proto.wallMicros() - blockDurationUs
+            val mono = (System.nanoTime()-t0)/1000L - blockDurationUs
             var off = 0; var idx = 0
             while (off < read && idx < chunksPerBlock) {
                 val len = min(chunk, read-off); if (len<=0) break
-                Proto.putHeader(bb, Proto.T_AUDIO, seq+idx, channels, rate, mono, wall, len)
+                val chunkOffsetUs = (off.toLong() * 1_000_000L) / (rate.toLong() * channels * 2L)
+                Proto.putHeader(bb, Proto.T_AUDIO, seq+idx, channels, rate, mono + chunkOffsetUs, wall + chunkOffsetUs, len)
                 System.arraycopy(block, off, pkt, Proto.HEADER, len)
                 val dp = DatagramPacket(pkt, Proto.HEADER+len)
                 for (a in list) { try { dp.setSocketAddress(a); s.send(dp); Bus.txPackets++; Bus.txBytes += (Proto.HEADER+len) } catch (e: Exception) { Bus.txError="Отправка: ${e.message}" } }

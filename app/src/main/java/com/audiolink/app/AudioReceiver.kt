@@ -14,6 +14,7 @@ import kotlin.math.max
 import kotlin.math.min
 class AudioReceiver(private val port: Int) {
     data class Fmt(val rate: Int, val channels: Int, val frameBytes: Int)
+    private data class ScheduledAudio(val bytes: ByteArray, val dueNs: Long)
     @Volatile var targetLatencyMs: Int = 120
     @Volatile var adaptive: Boolean = false
     @Volatile private var running = false
@@ -23,8 +24,8 @@ class AudioReceiver(private val port: Int) {
     private var pingThread: Thread? = null
     @Volatile private var peer: InetSocketAddress? = null
     @Volatile private var fmt: Fmt? = null
-    private val pending = TreeMap<Int, ByteArray>(Comparator { a, c -> Proto.seqDiff(a, c) })
-    private val queue = ArrayDeque<ByteArray>()
+    private val pending = TreeMap<Int, ScheduledAudio>(Comparator { a, c -> Proto.seqDiff(a, c) })
+    private val queue = ArrayDeque<ScheduledAudio>()
     private val qLock = Any()
     private var nextSeq = 0
     private var seqStarted = false
@@ -103,8 +104,17 @@ class AudioReceiver(private val port: Int) {
             if (netMs in 0.0..5000.0) { smoothNetMs = if (smoothNetMs==0.0) netMs else smoothNetMs*0.9 + netMs*0.1; Bus.rxNetMs = smoothNetMs.toInt() }
         } else if (smoothRttUs > 0.0) Bus.rxNetMs = (smoothRttUs/2000.0).toInt()
         val payload = buf.copyOfRange(Proto.HEADER, Proto.HEADER + h.len)
+        // Все приёмники планируют воспроизведение по часам передатчика.
+        val localMonoNs = System.nanoTime()
+        val scheduled = if (Bus.rxSynced) {
+            val localWallUs = Proto.wallMicros()
+            val dueDeltaUs = h.wallUs - smoothOffsetUs - localWallUs + targetLatencyMs * 1000.0
+            ScheduledAudio(payload, localMonoNs + (dueDeltaUs * 1000.0).toLong())
+        } else {
+            ScheduledAudio(payload, localMonoNs + targetLatencyMs * 1_000_000L)
+        }
         var late = false
-        synchronized(pending) { if (seqStarted && Proto.seqDiff(h.seq, nextSeq) < 0) late = true else if (pending.size < 4000) pending[h.seq] = payload }
+        synchronized(pending) { if (seqStarted && Proto.seqDiff(h.seq, nextSeq) < 0) late = true else if (pending.size < 4000) pending[h.seq] = scheduled }
         if (late) Bus.rxLate++
         if (adaptive) adaptTarget()
     }
@@ -197,6 +207,7 @@ class AudioReceiver(private val port: Int) {
         var curFmt: Fmt? = null
         var frameBytes = 0
         var frameMs = 10
+        var playbackStarted = false
         try {
             while (running) {
                 val f = fmt
@@ -208,17 +219,39 @@ class AudioReceiver(private val port: Int) {
                     curFmt = f; frameBytes = f.frameBytes
                     frameMs = max(1, (frameBytes*1000)/(f.rate*f.channels*2))
                     trackLatencyMs = 30
+                    playbackStarted = false
                     silence = ByteArray(frameBytes)
                 }
                 drainPending()
                 val t = track ?: continue
                 val targetFrames = max(1, targetLatencyMs/frameMs)
                 val slack = max(1, targetFrames/4)
-                var data: ByteArray? = null
-                synchronized(qLock) { while (queue.size > targetFrames + slack) { queue.removeFirst(); Bus.rxDrops++ }; Bus.rxBufMs = queue.size*frameMs; data = if (queue.isEmpty()) null else queue.removeFirst() }
+                var data: ScheduledAudio? = null
+                var waitingForTimestamp = false
+                synchronized(qLock) {
+                    while (queue.size > targetFrames + slack) { queue.removeFirst(); Bus.rxDrops++ }
+                    Bus.rxBufMs = queue.size*frameMs
+                    val first = queue.peekFirst()
+                    if (first != null) {
+                        val writeAtNs = first.dueNs - trackLatencyMs * 1_000_000L
+                        if (writeAtNs <= System.nanoTime()) data = queue.removeFirst()
+                        else waitingForTimestamp = true
+                    }
+                }
                 val d = data
-                if (d == null) { t.write(silence, 0, silence.size); Bus.rxUnderruns++; Bus.rxLevel *= 0.75f }
-                else { t.write(d, 0, d.size); Bus.rxLevel = peak(d) }
+                if (d == null && waitingForTimestamp) {
+                    Thread.sleep(1)
+                } else if (d == null && !playbackStarted) {
+                    Thread.sleep(2)
+                } else if (d == null) {
+                    t.write(silence, 0, silence.size)
+                    Bus.rxUnderruns++
+                    Bus.rxLevel *= 0.75f
+                } else {
+                    t.write(d.bytes, 0, d.bytes.size)
+                    playbackStarted = true
+                    Bus.rxLevel = peak(d.bytes)
+                }
                 Bus.rxE2eMs = Bus.rxNetMs + Bus.rxBufMs + trackLatencyMs
             }
         } catch (_: InterruptedException) {} catch (e: Exception) { Bus.rxError = "Плеер: ${e.message}" }
