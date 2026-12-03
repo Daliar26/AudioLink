@@ -22,6 +22,20 @@ class AudioSender(
     private val peers = ConcurrentHashMap<String, Peer>()
     private var manualAddr: InetSocketAddress? = null
     val peerCount: Int get() = peers.size
+    fun setPeerAddress(host: String, peerPort: Int) {
+        try {
+            manualAddr = InetSocketAddress(InetAddress.getByName(host), peerPort)
+            Bus.txTarget = "Выбран приёмник: $host:$peerPort"
+        } catch (e: Exception) { Bus.txError = "Неверный IP приёмника: ${e.message}" }
+    }
+    fun probeNow() {
+        val sock = socket ?: return
+        Thread({ repeat(8) {
+            if (!running) return@Thread
+            sendReceiverProbe(sock)
+            try { Thread.sleep(250) } catch (_: Exception) { return@Thread }
+        } }, "tx-discovery").apply { isDaemon = true; start() }
+    }
     fun start(): String? {
         running = true; Bus.resetTx()
         Bus.txRate = rate; Bus.txChannels = channels; Bus.txFrameMs = frameMs
@@ -152,7 +166,14 @@ class AudioSender(
                         if (announced in 1..65535) discoveredPort = announced
                     }
                     val addr = InetSocketAddress(dp.address, discoveredPort)
-                    peers[key] = Peer(addr, now)
+                    val name = if (head.len > 4) String(buf, Proto.HEADER + 4, head.len - 4, Charsets.UTF_8) else "Приёмник"
+                    val entry = "$name — ${dp.address.hostAddress}:$discoveredPort"
+                    peers["${dp.address.hostAddress}:$discoveredPort"] = Peer(addr, now)
+                    synchronized(Bus.discoveredTx) {
+                        Bus.discoveredTx.removeAll { it.endsWith("${dp.address.hostAddress}:$discoveredPort") }
+                        Bus.discoveredTx.add(0, entry)
+                        while (Bus.discoveredTx.size > 20) Bus.discoveredTx.removeAt(Bus.discoveredTx.size - 1)
+                    }
                     Bus.txTarget = "Найден приёмник: ${dp.address.hostAddress}:$discoveredPort"
                 }
                 Proto.T_BYE -> peers.remove(key)
@@ -164,9 +185,9 @@ class AudioSender(
         val pkt = ByteArray(Proto.HEADER)
         val bb = ByteBuffer.wrap(pkt)
         Proto.putHeader(bb, Proto.T_PROBE, 0, 1, 0, 0L, Proto.wallMicros(), 0)
-        try {
-            sock.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("255.255.255.255"), port))
-        } catch (_: Exception) {}
+        for (addr in NetInfo.broadcastAddresses()) {
+            try { sock.send(DatagramPacket(pkt, pkt.size, addr, port)) } catch (_: Exception) {}
+        }
     }
     private fun replyPong(s: DatagramSocket, dp: DatagramPacket, inBuf: ByteArray, head: Proto.Head) {
         val t1 = Proto.wallMicros()

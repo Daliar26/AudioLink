@@ -155,7 +155,9 @@ class AudioReceiver(private val port: Int) {
         val pkt = ByteArray(Proto.HEADER)
         val bb = ByteBuffer.wrap(pkt)
         Proto.putHeader(bb, Proto.T_PROBE, 0, 1, 0, 0L, Proto.wallMicros(), 0)
-        try { s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("255.255.255.255"), port)) } catch (_: Exception) {}
+        for (addr in NetInfo.broadcastAddresses()) {
+            try { s.send(DatagramPacket(pkt, pkt.size, addr, port)) } catch (_: Exception) {}
+        }
     }
     private fun pingLoop() {
         val pkt = ByteArray(Proto.HEADER + 8)

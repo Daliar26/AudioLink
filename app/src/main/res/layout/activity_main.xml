@@ -45,6 +45,8 @@
                         <EditText android:id="@+id/etHost" style="@style/Field" android:hint="IP приёмника или «auto»" android:inputType="text" android:maxLines="1" />
                         <EditText android:id="@+id/etPortTx" style="@style/Field" android:hint="Порт (45123)" android:inputType="number" android:maxLines="1" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/btnMyIp" style="?attr/materialButtonOutlinedStyle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Показать мои IP-адреса" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/btnScanTx" style="?attr/materialButtonOutlinedStyle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Найти приёмники в сети" />
+                        <TextView android:id="@+id/tvTxPeer" style="@style/Hint" android:text="Приёмники: поиск не запущен" />
                         <TextView style="@style/Hint" android:text="«auto» — приёмник сам найдёт передатчик и подпишется на поток." />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>

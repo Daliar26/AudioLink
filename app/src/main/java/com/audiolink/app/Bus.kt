@@ -35,6 +35,7 @@ object Bus {
     @Volatile var rxError: String? = null
     @Volatile var rxPeer = "—"
     val discovered: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val discoveredTx: MutableList<String> = Collections.synchronizedList(mutableListOf())
     fun resetTx() { txPackets=0; txBytes=0; txBitrate=0; txLevel=0f; txError=null; txPeers=0; txTarget="—" }
     fun resetRx() { rxPackets=0; rxBytes=0; rxBitrate=0; rxLost=0; rxLate=0; rxUnderruns=0; rxDrops=0; rxLevel=0f; rxBufMs=0; rxNetMs=0; rxE2eMs=0; rxRttMs=0; rxJitterMs=0f; rxRate=0; rxChannels=0; rxSynced=false; rxOffsetMs=0.0; rxError=null; rxPeer="—" }
 }

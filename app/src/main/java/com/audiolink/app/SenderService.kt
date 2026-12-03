@@ -50,6 +50,8 @@ class SenderService : Service() {
         startTicker()
         return START_STICKY
     }
+    fun scan() { sender?.probeNow() }
+    fun selectPeer(host: String, port: Int) { sender?.setPeerAddress(host, port) }
     private fun startTicker() {
         timer?.cancel(); lastBytes = Bus.txBytes
         timer = Timer("tx-stats", true).also { t -> t.scheduleAtFixedRate(object : TimerTask() { override fun run() {
