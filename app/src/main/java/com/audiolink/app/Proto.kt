@@ -40,4 +40,7 @@ object Proto {
         return true
     }
     fun seqDiff(a: Int, b: Int): Int = a - b
+
+    fun safePort(value: Int): Int =
+        if (value in 1..65535) value else DEFAULT_PORT
 }
