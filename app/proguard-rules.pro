@@ -1,0 +1,2 @@
+-keep class com.audiolink.app.** { *; }
+-dontwarn android.media.projection.**
