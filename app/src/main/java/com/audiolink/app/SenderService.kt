@@ -43,7 +43,7 @@ class SenderService : Service() {
             proj?.registerCallback(object : MediaProjection.Callback() { override fun onStop() { shutdown() } }, Handler(Looper.getMainLooper()))
             projection = proj
         }
-        val snd = AudioSender(intent.getStringExtra(EXTRA_HOST) ?: "auto", intent.getIntExtra(EXTRA_PORT, Proto.DEFAULT_PORT), intent.getIntExtra(EXTRA_RATE, Proto.DEFAULT_RATE), intent.getIntExtra(EXTRA_CHANNELS, 1), intent.getIntExtra(EXTRA_FRAME, 10), source == Proto.SRC_MIC, proj, NetInfo.deviceName())
+        val snd = AudioSender(intent.getStringExtra(EXTRA_HOST) ?: "auto", Proto.safePort(Proto.safePort(intent.getIntExtra(EXTRA_PORT, Proto.DEFAULT_PORT))), intent.getIntExtra(EXTRA_RATE, Proto.DEFAULT_RATE), intent.getIntExtra(EXTRA_CHANNELS, 1), intent.getIntExtra(EXTRA_FRAME, 10), source == Proto.SRC_MIC, proj, NetInfo.deviceName())
         sender = snd
         val err = snd.start()
         if (err != null) { Bus.txError = err; Bus.senderOn = false; shutdown(); return START_NOT_STICKY }

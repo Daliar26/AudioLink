@@ -31,7 +31,7 @@ class ReceiverService : Service() {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotif("Запуск…"), fgsType)
         acquireWake()
-        val r = AudioReceiver(intent.getIntExtra(EXTRA_PORT, Proto.DEFAULT_PORT))
+        val r = AudioReceiver(Proto.safePort(Proto.safePort(intent.getIntExtra(EXTRA_PORT, Proto.DEFAULT_PORT))))
         r.targetLatencyMs = intent.getIntExtra(EXTRA_LATENCY, 120)
         r.adaptive = intent.getBooleanExtra(EXTRA_ADAPTIVE, false)
         val peerHost = intent.getStringExtra(EXTRA_PEER) ?: ""

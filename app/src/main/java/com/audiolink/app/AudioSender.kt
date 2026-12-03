@@ -40,7 +40,7 @@ class AudioSender(
         running = true; Bus.resetTx()
         Bus.txRate = rate; Bus.txChannels = channels; Bus.txFrameMs = frameMs
         Bus.txSource = if (useMic) Proto.SRC_MIC else Proto.SRC_CAPTURE
-        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(port)); sendBufferSize=1 shl 20; receiveBufferSize=1 shl 18; soTimeout=500 } }
+        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(Proto.safePort(port))); sendBufferSize=1 shl 20; receiveBufferSize=1 shl 18; soTimeout=500 } }
         catch (e: Exception) { running=false; return "Не удалось открыть UDP-порт $port: ${e.message}" }
         socket = s
         val host = manualHost.trim()

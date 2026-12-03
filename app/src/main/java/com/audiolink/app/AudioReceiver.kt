@@ -39,7 +39,7 @@ class AudioReceiver(private val port: Int) {
     private var silence: ByteArray = ByteArray(0)
     fun start(): String? {
         running = true; Bus.resetRx(); Bus.rxTargetMs = targetLatencyMs
-        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(port)); receiveBufferSize=1 shl 21; sendBufferSize=1 shl 18; soTimeout=0 } }
+        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(Proto.safePort(port))); receiveBufferSize=1 shl 21; sendBufferSize=1 shl 18; soTimeout=0 } }
         catch (e: Exception) { running=false; return "Не удалось открыть UDP-порт $port: ${e.message}" }
         socket = s
         val manual = Prefs.senderHost.trim()
