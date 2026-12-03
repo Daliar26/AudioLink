@@ -95,7 +95,7 @@ class AudioLinkService : Service() {
                             if(count<0) break
                             if(count>0) {
                                 val copy=b.copyOf(count)
-                                while(running && !queue.offer(Pair(copy,SystemClock.elapsedRealtime()),200)) {}
+                                while(running && !queue.offer(Pair(copy,SystemClock.elapsedRealtime()),200,java.util.concurrent.TimeUnit.MILLISECONDS)) {}
                             }
                         }
                     } catch(e:Exception) {
@@ -104,9 +104,10 @@ class AudioLinkService : Service() {
                 }
                 track.play()
                 while(running && !client.isClosed) {
-                    val item=queue.poll(500,java.util.concurrent.TimeUnit.MILLISECONDS) ?: run {
+                    val item=queue.poll(500,java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if(item==null) {
                         if(!reader.isAlive) break
-                        continue
+                        else continue
                     }
                     val delay= getSharedPreferences(PREFS,MODE_PRIVATE).getInt(DELAY,0).coerceIn(0,2000)
                     val due=item.second+delay
