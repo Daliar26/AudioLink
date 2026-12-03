@@ -152,6 +152,9 @@ class MainActivity : AppCompatActivity() {
         Prefs.adaptive = b.swAdaptive.isChecked
     }
     private fun refresh() {
+        val ips = NetInfo.localIps().map { it.second }.distinct()
+        b.tvLocalIp.text = if (ips.isEmpty()) "IP телефона: нет подключения к Wi-Fi" else "IP этого телефона: " + ips.joinToString(" · ")
+
         b.meterTx.setLevel(if (Bus.senderOn) Bus.txLevel else 0f)
         b.btnTx.text = if (Bus.senderOn) "■  Остановить трансляцию" else "▶  Запустить трансляцию"
         b.tvTxStats.text = buildString {

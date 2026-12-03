@@ -26,7 +26,7 @@ class AudioSender(
         running = true; Bus.resetTx()
         Bus.txRate = rate; Bus.txChannels = channels; Bus.txFrameMs = frameMs
         Bus.txSource = if (useMic) Proto.SRC_MIC else Proto.SRC_CAPTURE
-        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(port)); sendBufferSize=1 shl 20; receiveBufferSize=1 shl 18 } }
+        val s = try { DatagramSocket(null).apply { reuseAddress=true; broadcast=true; bind(InetSocketAddress(port)); sendBufferSize=1 shl 20; receiveBufferSize=1 shl 18; soTimeout=500 } }
         catch (e: Exception) { running=false; return "Не удалось открыть UDP-порт $port: ${e.message}" }
         socket = s
         val host = manualHost.trim()
@@ -112,21 +112,61 @@ class AudioSender(
         }
         try { rec.stop() } catch (_: Exception) {}; rec.release(); Bus.txLevel = 0f
     }
+
     private fun rxLoop() {
-        val s = socket ?: return
-        val buf = ByteArray(1500)
+        val sock = socket ?: return
+        val buf = ByteArray(2048)
         val dp = DatagramPacket(buf, buf.size)
         val head = Proto.Head()
         val bb = ByteBuffer.wrap(buf)
+        var lastProbe = 0L
         while (running) {
-            try { s.receive(dp) } catch (e: Exception) { if (running) Bus.txError="Сокет закрыт: ${e.message}"; break }
+            try {
+                dp.length = buf.size
+                sock.receive(dp)
+            } catch (_: SocketTimeoutException) {
+                val now = SystemClock.elapsedRealtime()
+                if (manualAddr == null && now - lastProbe >= 1000) {
+                    lastProbe = now
+                    sendReceiverProbe(sock)
+                }
+                continue
+            } catch (e: Exception) {
+                if (running) Bus.txError = "Сокет поиска: ${e.message}"
+                break
+            }
             if (!Proto.readHead(bb, dp.length, head)) continue
             val now = SystemClock.elapsedRealtime()
             val key = "${dp.address.hostAddress}:${dp.port}"
-            val old = peers[key]
-            if (old != null) old.lastSeen = now else peers[key] = Peer(InetSocketAddress(dp.address, dp.port), now)
-            when (head.type) { Proto.T_PING -> replyPong(s, dp, buf, head); Proto.T_PROBE -> replyInfo(s, dp); Proto.T_BYE -> peers.remove(key) }
+            when (head.type) {
+                Proto.T_PING -> {
+                    val old = peers[key]
+                    if (old != null) old.lastSeen = now
+                    replyPong(sock, dp, buf, head)
+                }
+                Proto.T_PROBE -> replyInfo(sock, dp)
+                Proto.T_INFO -> {
+                    var discoveredPort = dp.port
+                    if (head.len >= 4) {
+                        val announced = bb.getInt(Proto.HEADER)
+                        if (announced in 1..65535) discoveredPort = announced
+                    }
+                    val addr = InetSocketAddress(dp.address, discoveredPort)
+                    peers[key] = Peer(addr, now)
+                    Bus.txTarget = "Найден приёмник: ${dp.address.hostAddress}:$discoveredPort"
+                }
+                Proto.T_BYE -> peers.remove(key)
+            }
         }
+    }
+
+    private fun sendReceiverProbe(sock: DatagramSocket) {
+        val pkt = ByteArray(Proto.HEADER)
+        val bb = ByteBuffer.wrap(pkt)
+        Proto.putHeader(bb, Proto.T_PROBE, 0, 1, 0, 0L, Proto.wallMicros(), 0)
+        try {
+            sock.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("255.255.255.255"), port))
+        } catch (_: Exception) {}
     }
     private fun replyPong(s: DatagramSocket, dp: DatagramPacket, inBuf: ByteArray, head: Proto.Head) {
         val t1 = Proto.wallMicros()

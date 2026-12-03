@@ -77,7 +77,7 @@ class AudioReceiver(private val port: Int) {
                 Proto.T_AUDIO -> handleAudio(head, buf, dp)
                 Proto.T_PONG -> handlePong(bb, head)
                 Proto.T_INFO -> handleInfo(bb, head, dp)
-                Proto.T_PROBE -> sendProbe()
+                Proto.T_PROBE -> replyInfo(s, dp)
             }
         }
     }
@@ -135,6 +135,21 @@ class AudioReceiver(private val port: Int) {
         synchronized(Bus.discovered) { Bus.discovered.removeAll { it.endsWith("$ip:$p") }; Bus.discovered.add(0, entry); while (Bus.discovered.size > 20) Bus.discovered.removeAt(Bus.discovered.size-1) }
         if (peer == null) { peer = InetSocketAddress(dp.address, p); Bus.rxPeer = "$ip:$p" }
     }
+
+    private fun replyInfo(sock: DatagramSocket, dp: DatagramPacket) {
+        val name = NetInfo.deviceName().toByteArray(Charsets.UTF_8)
+        val payload = ByteArray(4 + name.size)
+        val bb = ByteBuffer.wrap(payload)
+        bb.putInt(0, port)
+        System.arraycopy(name, 0, payload, 4, name.size)
+        val out = ByteArray(Proto.HEADER + payload.size)
+        val ob = ByteBuffer.wrap(out)
+        Proto.putHeader(ob, Proto.T_INFO, 0, 1, 0, 0L, Proto.wallMicros(), payload.size)
+        System.arraycopy(payload, 0, out, Proto.HEADER, payload.size)
+        try { sock.send(DatagramPacket(out, out.size, dp.address, dp.port)) }
+        catch (_: Exception) {}
+    }
+
     private fun sendProbe() {
         val s = socket ?: return
         val pkt = ByteArray(Proto.HEADER)
