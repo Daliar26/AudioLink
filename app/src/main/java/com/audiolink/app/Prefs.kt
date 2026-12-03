@@ -4,7 +4,14 @@ import android.content.SharedPreferences
 object Prefs {
     private const val NAME = "audiolink"
     private lateinit var sp: SharedPreferences
-    fun init(ctx: Context) { if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE) }
+    fun init(ctx: Context) {
+        if (!::sp.isInitialized) {
+            sp = ctx.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            if (!sp.getBoolean("sync_playout_v2", false)) {
+                sp.edit().putInt("latency", 350).putBoolean("sync_playout_v2", true).apply()
+            }
+        }
+    }
     var peerHost: String get() = sp.getString("peerHost","auto")?:"auto"
         set(v)=sp.edit().putString("peerHost",v).apply()
     var senderHost: String get() = sp.getString("senderHost","")?:""
@@ -19,7 +26,7 @@ object Prefs {
         set(v)=sp.edit().putInt("frameMs",v).apply()
     var source: Int get() = sp.getInt("source",Proto.SRC_MIC)
         set(v)=sp.edit().putInt("source",v).apply()
-    var latencyMs: Int get() = sp.getInt("latency",120)
+    var latencyMs: Int get() = sp.getInt("latency",350)
         set(v)=sp.edit().putInt("latency",v).apply()
     var adaptive: Boolean get() = sp.getBoolean("adaptive",false)
         set(v)=sp.edit().putBoolean("adaptive",v).apply()

@@ -2,6 +2,7 @@ package com.audiolink.app
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.AudioTimestamp
 import android.os.Build
 import android.os.SystemClock
 import java.net.*
@@ -15,7 +16,7 @@ import kotlin.math.min
 class AudioReceiver(private val port: Int) {
     data class Fmt(val rate: Int, val channels: Int, val frameBytes: Int)
     private data class ScheduledAudio(val bytes: ByteArray, val dueNs: Long)
-    @Volatile var targetLatencyMs: Int = 120
+    @Volatile var targetLatencyMs: Int = 350
     @Volatile var adaptive: Boolean = false
     @Volatile private var running = false
     private var socket: DatagramSocket? = null
@@ -34,8 +35,10 @@ class AudioReceiver(private val port: Int) {
     private var jitterUs = 0.0
     private var smoothRttUs = 0.0
     private var smoothOffsetUs = 0.0
+    private var bestRttUs = Long.MAX_VALUE
     private var smoothNetMs = 0.0
     private var trackLatencyMs = 30
+    private var writtenFrames = 0L
     private var pingSeq = 0
     private var silence: ByteArray = ByteArray(0)
     fun start(): String? {
@@ -119,7 +122,7 @@ class AudioReceiver(private val port: Int) {
         if (adaptive) adaptTarget()
     }
     private fun adaptTarget() {
-        val need = ((jitterUs/1000.0)*3.0 + 30.0).toInt().coerceIn(25, 400)
+        val need = ((jitterUs/1000.0)*3.0 + 250.0).toInt().coerceIn(250, 500)
         if (abs(need - targetLatencyMs) > 25) { targetLatencyMs = need; Bus.rxTargetMs = need }
     }
     private fun handlePong(bb: ByteBuffer, h: Proto.Head) {
@@ -130,8 +133,11 @@ class AudioReceiver(private val port: Int) {
         val rttUs = (t3 - t0) - (t2 - t1)
         val offUs = ((t1 - t0) + (t2 - t3))/2.0
         if (rttUs <= 0 || rttUs > 20_000_000L) return
-        smoothRttUs = if (smoothRttUs==0.0) rttUs.toDouble() else smoothRttUs*0.75 + rttUs*0.25
-        smoothOffsetUs = if (smoothOffsetUs==0.0) offUs else smoothOffsetUs*0.75 + offUs*0.25
+        if (rttUs < bestRttUs) bestRttUs = rttUs
+        val allowedRtt = bestRttUs + max(5_000L, bestRttUs / 2L)
+        if (rttUs > allowedRtt) return
+        smoothRttUs = if (smoothRttUs==0.0) rttUs.toDouble() else smoothRttUs*0.85 + rttUs*0.15
+        smoothOffsetUs = if (smoothOffsetUs==0.0) offUs else smoothOffsetUs*0.90 + offUs*0.10
         Bus.rxRttMs = (smoothRttUs/1000.0).toInt(); Bus.rxOffsetMs = smoothOffsetUs/1000.0; Bus.rxSynced = true
     }
     private fun handleInfo(bb: ByteBuffer, h: Proto.Head, dp: DatagramPacket) {
@@ -219,11 +225,20 @@ class AudioReceiver(private val port: Int) {
                     curFmt = f; frameBytes = f.frameBytes
                     frameMs = max(1, (frameBytes*1000)/(f.rate*f.channels*2))
                     trackLatencyMs = 30
+                    writtenFrames = 0L
                     playbackStarted = false
                     silence = ByteArray(frameBytes)
                 }
                 drainPending()
                 val t = track ?: continue
+                val timestamp = AudioTimestamp()
+                if (t.getTimestamp(timestamp) && timestamp.nanoTime > 0L) {
+                    val queuedFrames = (writtenFrames - timestamp.framePosition).coerceAtLeast(0L)
+                    val outputNs = timestamp.nanoTime +
+                        queuedFrames * 1_000_000_000L / f.rate
+                    trackLatencyMs = ((outputNs - System.nanoTime()) / 1_000_000L)
+                        .toInt().coerceIn(5, 500)
+                }
                 val targetFrames = max(1, targetLatencyMs/frameMs)
                 val slack = max(1, targetFrames/4)
                 var data: ScheduledAudio? = null
@@ -244,11 +259,13 @@ class AudioReceiver(private val port: Int) {
                 } else if (d == null && !playbackStarted) {
                     Thread.sleep(2)
                 } else if (d == null) {
-                    t.write(silence, 0, silence.size)
+                    val n = t.write(silence, 0, silence.size)
+                    if (n > 0) writtenFrames += n.toLong() / (f.channels * 2L)
                     Bus.rxUnderruns++
                     Bus.rxLevel *= 0.75f
                 } else {
-                    t.write(d.bytes, 0, d.bytes.size)
+                    val n = t.write(d.bytes, 0, d.bytes.size)
+                    if (n > 0) writtenFrames += n.toLong() / (f.channels * 2L)
                     playbackStarted = true
                     Bus.rxLevel = peak(d.bytes)
                 }
