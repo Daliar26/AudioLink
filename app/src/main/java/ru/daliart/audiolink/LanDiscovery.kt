@@ -1,10 +1,8 @@
 package ru.daliart.audiolink
 
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.Inet4Address
-import java.net.InetSocketAddress
-import java.net.NetworkInterface
+import android.content.Context
+import android.net.wifi.WifiManager
+import java.net.*
 import kotlin.concurrent.thread
 
 object LanDiscovery {
@@ -15,113 +13,103 @@ object LanDiscovery {
     @Volatile private var role = "IDLE"
     @Volatile private var listener: ((Peer) -> Unit)? = null
     @Volatile private var socket: DatagramSocket? = null
+    @Volatile private var forceSearch = false
 
     fun start(onPeer: (Peer) -> Unit) {
         listener = onPeer
         if (running) return
         running = true
-
-        thread(name = "AudioLink-discovery", isDaemon = true) {
-            var lastHello = 0L
-            var lastWho = 0L
+        thread(name="AudioLink-discovery", isDaemon=true) {
+            var lastHello=0L
+            var lastWho=0L
             try {
-                val s = DatagramSocket(null)
-                socket = s
-                s.reuseAddress = true
-                s.broadcast = true
-                s.soTimeout = 500
+                val s=DatagramSocket(null)
+                socket=s
+                s.reuseAddress=true
+                s.broadcast=true
+                s.soTimeout=400
                 s.bind(InetSocketAddress(PORT))
-
-                val buffer = ByteArray(512)
-                while (running) {
-                    val now = System.currentTimeMillis()
-
-                    if (now - lastHello >= 2000) {
-                        send(s, "AUDIOLINK1|HELLO|$role",
-                            java.net.InetAddress.getByName("255.255.255.255"), PORT)
-                        lastHello = now
+                val buf=ByteArray(512)
+                while(running) {
+                    val now=System.currentTimeMillis()
+                    if(now-lastHello>1800) {
+                        broadcast(s,"AUDIOLINK1|HELLO|$role")
+                        lastHello=now
                     }
-
-                    if (role == "TX" && now - lastWho >= 2500) {
-                        send(s, "AUDIOLINK1|WHO",
-                            java.net.InetAddress.getByName("255.255.255.255"), PORT)
-                        lastWho = now
+                    if(role=="TX" && (forceSearch || now-lastWho>1000)) {
+                        broadcast(s,"AUDIOLINK1|WHO")
+                        forceSearch=false
+                        lastWho=now
                     }
-
                     try {
-                        val packet = DatagramPacket(buffer, buffer.size)
+                        val packet=DatagramPacket(buf,buf.size)
                         s.receive(packet)
-                        val message = String(packet.data, 0, packet.length).trim()
-                        val parts = message.split("|")
-                        if (parts.size < 2 || parts[0] != "AUDIOLINK1") continue
-
-                        val senderIp = packet.address.hostAddress ?: continue
-                        if (senderIp == localIp()) continue
-
-                        when (parts[1]) {
-                            "WHO" -> {
-                                if (role == "RX") {
-                                    send(s, "AUDIOLINK1|HERE|RX", packet.address, PORT)
-                                }
-                            }
-                            "HELLO", "HERE" -> {
-                                if (parts.size >= 3) {
-                                    val peerRole = parts[2]
-                                    if (peerRole == "RX" || peerRole == "TX") {
-                                        listener?.invoke(Peer(peerRole, senderIp))
-                                    }
-                                }
-                            }
+                        val parts=String(packet.data,0,packet.length).trim().split("|")
+                        if(parts.size<2 || parts[0]!="AUDIOLINK1") continue
+                        val ip=packet.address.hostAddress ?: continue
+                        if(ip==localIp()) continue
+                        when(parts[1]) {
+                            "WHO" -> if(role=="RX") send(s,"AUDIOLINK1|HERE|RX",packet.address)
+                            "HELLO","HERE" -> if(parts.size>=3 && parts[2] in listOf("RX","TX"))
+                                listener?.invoke(Peer(parts[2],ip))
                         }
-                    } catch (_: java.net.SocketTimeoutException) {
-                    }
+                    } catch(_:SocketTimeoutException) {}
                 }
-            } catch (_: Exception) {
+            } catch(e:Exception) {
+                android.util.Log.e("AudioLink","Discovery error",e)
             } finally {
-                try { socket?.close() } catch (_: Exception) {}
-                socket = null
-                running = false
+                try { socket?.close() } catch(_:Exception) {}
+                socket=null
+                running=false
             }
         }
     }
 
-    private fun send(
-        s: DatagramSocket,
-        message: String,
-        address: java.net.InetAddress,
-        port: Int
-    ) {
-        val bytes = message.toByteArray(Charsets.UTF_8)
-        s.send(DatagramPacket(bytes, bytes.size, address, port))
+    private fun send(s:DatagramSocket,msg:String,address:InetAddress) {
+        val b=msg.toByteArray()
+        s.send(DatagramPacket(b,b.size,address,PORT))
     }
 
-    fun setRole(value: String) {
-        role = value
-        askNow()
+    private fun broadcast(s:DatagramSocket,msg:String) {
+        val targets=mutableSetOf<InetAddress>()
+        try {
+            val interfaces=NetworkInterface.getNetworkInterfaces()
+            while(interfaces.hasMoreElements()) {
+                val ni=interfaces.nextElement()
+                if(!ni.isUp || ni.isLoopback) continue
+                for(ia in ni.interfaceAddresses) {
+                    val b=ia.broadcast
+                    if(b!=null) targets.add(b)
+                }
+            }
+        } catch(_:Exception) {}
+        try { targets.add(InetAddress.getByName("255.255.255.255")) } catch(_:Exception) {}
+        for(address in targets) try { send(s,msg,address) } catch(_:Exception) {}
     }
 
-    fun askNow() {
-        // Следующий цикл отправит WHO при роли TX.
-    }
+    fun setRole(value:String) { role=value; askNow() }
+    fun askNow() { forceSearch=true }
 
     fun stop() {
-        running = false
-        try { socket?.close() } catch (_: Exception) {}
-        listener = null
+        running=false
+        try { socket?.close() } catch(_:Exception) {}
+        listener=null
     }
 
-    fun localIp(): String {
+    fun localIp():String {
         return try {
-            val interfaces = java.util.Collections.list(NetworkInterface.getNetworkInterfaces())
-            interfaces.asSequence()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { java.util.Collections.list(it.inetAddresses).asSequence() }
-                .filterIsInstance<Inet4Address>()
-                .mapNotNull { it.hostAddress }
-                .firstOrNull { !it.startsWith("127.") && !it.startsWith("169.254.") }
-                ?: "IP не определён"
-        } catch (_: Exception) {
+            val all=NetworkInterface.getNetworkInterfaces()
+            while(all.hasMoreElements()) {
+                val ni=all.nextElement()
+                if(!ni.isUp || ni.isLoopback || ni.name.startsWith("tun")) continue
+                val addresses=ni.inetAddresses
+                while(addresses.hasMoreElements()) {
+                    val a=addresses.nextElement()
+                    if(a is Inet4Address && !a.isLoopbackAddress && !a.hostAddress.startsWith("169.254."))
+                        return a.hostAddress
+                }
+            }
             "IP не определён"
-        }
+        } catch(_:Exception) { "IP не определён" }
     }
 }

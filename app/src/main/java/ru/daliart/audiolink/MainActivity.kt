@@ -63,6 +63,43 @@ class MainActivity : Activity() {
         }
         root.addView(host)
 
+        val delayLabel = TextView(this).apply {
+            textSize = 16f
+            setPadding(0,14,0,4)
+        }
+        root.addView(delayLabel)
+        val delay = SeekBar(this).apply {
+            max = 200
+            progress = getSharedPreferences(AudioLinkService.PREFS, MODE_PRIVATE)
+                .getInt(AudioLinkService.DELAY, 250) / 10
+        }
+        val lockDelay = CheckBox(this).apply {
+            text = "Зафиксировать задержку"
+            isChecked = getSharedPreferences(AudioLinkService.PREFS, MODE_PRIVATE)
+                .getBoolean(AudioLinkService.LOCK, false)
+        }
+        fun updateDelay() {
+            val ms = delay.progress * 10
+            delayLabel.text = "Задержка воспроизведения: ${ms} мс"
+            getSharedPreferences(AudioLinkService.PREFS, MODE_PRIVATE).edit()
+                .putInt(AudioLinkService.DELAY, ms)
+                .putBoolean(AudioLinkService.LOCK, lockDelay.isChecked).apply()
+        }
+        delay.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { updateDelay() }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        lockDelay.setOnCheckedChangeListener { _, checked ->
+            delay.isEnabled = !checked
+            updateDelay()
+        }
+        delay.isEnabled = !lockDelay.isChecked
+        root.addView(delayLabel)
+        root.addView(delay)
+        root.addView(lockDelay)
+        updateDelay()
+
         root.addView(button("ПРИЁМНИК — я тут, ожидать звук") {
             currentRole = "RX"
             pendingTransmit = false
@@ -215,7 +252,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        LanDiscovery.stop()
         super.onDestroy()
     }
 }
