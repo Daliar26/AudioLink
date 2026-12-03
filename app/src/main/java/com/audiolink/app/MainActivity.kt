@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) { afterPermission = { onTxStart() }; permLauncher.request(missing.toTypedArray()); return }
+        if (missing.isNotEmpty()) { afterPermission = { onTxStart() }; permLauncher.launch(missing.toTypedArray()); return }
         savePrefs()
         if (capture) { val mpm = getSystemService(android.media.projection.MediaProjectionManager::class.java); projLauncher.launch(mpm.createScreenCaptureIntent()) }
         else startSenderService(Proto.SRC_MIC)
@@ -100,7 +100,7 @@ class MainActivity : AppCompatActivity() {
         val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) { afterPermission = { startReceiver() }; permLauncher.request(missing.toTypedArray()); return }
+        if (missing.isNotEmpty()) { afterPermission = { startReceiver() }; permLauncher.launch(missing.toTypedArray()); return }
         savePrefs()
         val i = Intent(this, ReceiverService::class.java)
             .putExtra(ReceiverService.EXTRA_PORT, b.etPortRx.text.toString().toIntOrNull() ?: Proto.DEFAULT_PORT)

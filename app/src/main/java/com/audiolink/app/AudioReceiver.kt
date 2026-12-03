@@ -190,7 +190,7 @@ class AudioReceiver(private val port: Int) {
                     if (track == null) { Thread.sleep(80); continue }
                     curFmt = f; frameBytes = f.frameBytes
                     frameMs = max(1, (frameBytes*1000)/(f.rate*f.channels*2))
-                    trackLatencyMs = try { track.latency } catch (_: Exception) { 30 }
+                    trackLatencyMs = 30
                     silence = ByteArray(frameBytes)
                 }
                 drainPending()

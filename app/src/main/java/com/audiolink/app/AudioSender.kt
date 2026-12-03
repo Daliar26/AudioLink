@@ -133,7 +133,7 @@ class AudioSender(
         val out = ByteArray(Proto.HEADER + 24)
         val bb = ByteBuffer.wrap(out)
         Proto.putHeader(bb, Proto.T_PONG, head.seq, channels, rate, 0L, Proto.wallMicros(), 24)
-        if (head.len >= 8) bb.put(Proto.HEADER, inBuf, Proto.HEADER, 8) else bb.putLong(Proto.HEADER, 0L)
+        if (head.len >= 8) System.arraycopy(inBuf, Proto.HEADER, out, Proto.HEADER, 8) else bb.putLong(Proto.HEADER, 0L)
         bb.putLong(Proto.HEADER+8, t1); bb.putLong(Proto.HEADER+16, Proto.wallMicros())
         try { s.send(DatagramPacket(out, out.size, dp.address, dp.port)) } catch (_: Exception) {}
     }
